@@ -21,11 +21,12 @@ class TorchController(context: Context) {
     private val appContext = context.applicationContext
     private val cameraManager = appContext.getSystemService(CameraManager::class.java)
     private val lock = Any()
-    private val _state = MutableStateFlow(TorchState())
-    val state: StateFlow<TorchState> = _state.asStateFlow()
-    private var cameraId: String? = null
     private val flashFeatureAvailable = appContext.packageManager
         .hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+    private val _state = MutableStateFlow(TorchState(hasFlash = flashFeatureAvailable))
+    val state: StateFlow<TorchState> = _state.asStateFlow()
+    private var cameraId: String? = null
+    private var callbackRegistered = false
 
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(id: String, enabled: Boolean) {
@@ -57,14 +58,6 @@ class TorchController(context: Context) {
         }
     }
 
-    init {
-        if (hasCameraPermission()) {
-            discoverCamera()
-        } else {
-            _state.value = TorchState(hasFlash = flashFeatureAvailable)
-        }
-    }
-
     private fun discoverCamera() {
         try {
             val id = cameraManager.cameraIdList.firstOrNull { candidate ->
@@ -89,19 +82,26 @@ class TorchController(context: Context) {
             cameraId = id
             _state.value = TorchState(
                 hasFlash = true,
+                isOn = _state.value.isOn,
                 supportsStrength = capability.supported,
                 maxStrength = capability.maximumLevel,
-                strength = 1,
+                strengthInfoAvailable = capability.informationAvailable,
+                strength = _state.value.strength.coerceIn(1, capability.maximumLevel),
             )
-            cameraManager.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+            if (!callbackRegistered) {
+                cameraManager.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+                callbackRegistered = true
+            }
         } catch (exception: CameraAccessException) {
             Log.w(TAG, "Unable to inspect flashlight hardware", exception)
+            cameraId = null
             _state.value = TorchState(
                 hasFlash = flashFeatureAvailable,
                 error = TorchError.CAMERA_ACCESS,
             )
         } catch (exception: SecurityException) {
             Log.w(TAG, "Camera access is not available", exception)
+            cameraId = null
             _state.value = TorchState(
                 hasFlash = flashFeatureAvailable,
                 error = TorchError.CAMERA_PERMISSION,
@@ -112,6 +112,14 @@ class TorchController(context: Context) {
     fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, android.Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
+
+    fun refresh() = synchronized(lock) {
+        if (hasCameraPermission()) {
+            discoverCamera()
+        } else {
+            _state.value = TorchState(hasFlash = flashFeatureAvailable)
+        }
+    }
 
     fun setEnabled(enabled: Boolean, brightnessPercent: Int = 100): TorchError? =
         synchronized(lock) {

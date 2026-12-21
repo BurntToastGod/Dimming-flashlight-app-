@@ -26,8 +26,12 @@ class StrengthLevelsTest {
     @Test
     fun variableStrengthRequiresAndroid13AndMoreThanOneLevel() {
         assertFalse(StrengthLevels.detect(32, 8).supported)
+        assertFalse(StrengthLevels.detect(32, 8).informationAvailable)
         assertFalse(StrengthLevels.detect(33, 1).supported)
+        assertTrue(StrengthLevels.detect(33, 1).informationAvailable)
         assertTrue(StrengthLevels.detect(33, 8).supported)
-        assertEquals(1, StrengthLevels.detect(33, null).maximumLevel)
+        val unreported = StrengthLevels.detect(33, null)
+        assertEquals(1, unreported.maximumLevel)
+        assertFalse(unreported.informationAvailable)
     }
 }

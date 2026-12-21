@@ -29,6 +29,12 @@ class TorchForegroundService : Service() {
             START_NOT_STICKY
         } catch (exception: SecurityException) {
             Log.e(TAG, "Unable to start the flashlight notification service", exception)
+            TorchNotification.showFallback(this)
+            stopSelf(startId)
+            START_NOT_STICKY
+        } catch (exception: IllegalArgumentException) {
+            Log.e(TAG, "The flashlight foreground service type is unavailable", exception)
+            TorchNotification.showFallback(this)
             stopSelf(startId)
             START_NOT_STICKY
         }

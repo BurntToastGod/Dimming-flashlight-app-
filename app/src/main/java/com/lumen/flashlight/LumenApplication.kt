@@ -2,6 +2,7 @@ package com.lumen.flashlight
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import com.lumen.flashlight.data.SettingsRepository
 import com.lumen.flashlight.domain.TorchTransition
 import com.lumen.flashlight.domain.torchTransition
@@ -21,12 +22,24 @@ class LumenApplication : Application() {
     @Volatile
     var stopActiveMode: (() -> Unit)? = null
 
+    @Volatile
+    var isSignalActive: Boolean = false
+
     val torchController: TorchController by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         TorchController(this)
     }
 
     val settingsRepository: SettingsRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         SettingsRepository(this)
+    }
+
+    fun turnTorchOff() {
+        applicationScope.launch(Dispatchers.IO) {
+            val error = torchController.setEnabled(false)
+            if (error != null) {
+                Log.w(TAG, "Unable to turn off the flashlight during app shutdown: $error")
+            }
+        }
     }
 
     override fun onCreate() {
@@ -71,6 +84,7 @@ class LumenApplication : Application() {
     }
 
     companion object {
+        private const val TAG = "LumenApplication"
         private const val SESSION_END_GRACE_MILLIS = 2_000L
     }
 }

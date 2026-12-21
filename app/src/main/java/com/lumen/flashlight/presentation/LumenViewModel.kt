@@ -18,6 +18,7 @@ import com.lumen.flashlight.hardware.TorchController
 import com.lumen.flashlight.navigation.AppSection
 import com.lumen.flashlight.settings.ThemeChoice
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,10 +26,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LumenUiState(
     val preferences: UserPreferences = UserPreferences(),
@@ -72,6 +75,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
     private var patternGeneration = 0L
     private var sessionStartedAt: Long? = null
     private var lastTorchOn = false
+    private val torchDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private val auxiliary = combine(section, signalMode, sessionSeconds, preferencesLoaded) {
             selectedSection, mode, session, loaded ->
@@ -97,6 +101,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         lumenApp.stopActiveMode = ::stopPattern
+        viewModelScope.launch(torchDispatcher) { controller.refresh() }
         viewModelScope.launch {
             repository.preferences.first()
             preferencesLoaded.value = true
@@ -104,9 +109,9 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             controller.state.collect { torch ->
                 if (torch.isOn && sessionStartedAt == null) {
-                        sessionStartedAt = SystemClock.elapsedRealtime()
-                        sessionSeconds.value = 0L
-                        viewModelScope.launch { updateSessionClock() }
+                    sessionStartedAt = SystemClock.elapsedRealtime()
+                    sessionSeconds.value = 0L
+                    viewModelScope.launch { updateSessionClock() }
                 } else if (!torch.isOn && sessionStartedAt != null) {
                     sessionStartedAt = null
                     sessionSeconds.value = 0L
@@ -124,16 +129,22 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
     fun setTorchEnabled(enabled: Boolean) {
         if (enabled && !controller.state.value.hasFlash) return
         if (!enabled) stopPattern()
-        val error = controller.setEnabled(enabled, effectiveBrightness())
-        if (error != null) {
-            Log.w(TAG, "Torch request failed: $error")
+        viewModelScope.launch(torchDispatcher) {
+            val error = controller.setEnabled(enabled, effectiveBrightness())
+            if (error != null) {
+                Log.w(TAG, "Torch request failed: $error")
+            }
         }
+    }
+
+    fun refreshHardware() {
+        viewModelScope.launch(torchDispatcher) { controller.refresh() }
     }
 
     fun updateBrightness(percent: Int) {
         val value = percent.coerceIn(1, 100)
         brightnessOverride.value = value
-        controller.setBrightness(value)
+        viewModelScope.launch(torchDispatcher) { controller.setBrightness(value) }
     }
 
     fun saveBrightness(percent: Int) {
@@ -151,7 +162,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
             repository.setDefaultBrightness(value)
             if (!preferences.value.rememberBrightness) {
                 brightnessOverride.value = value
-                controller.setBrightness(value)
+                withContext(torchDispatcher) { controller.setBrightness(value) }
             }
         }
     }
@@ -177,15 +188,18 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    @Synchronized
     fun stopPattern() {
         val active = signalMode.value != SignalMode.NONE
+        lumenApp.isSignalActive = false
         patternGeneration += 1
         patternJob?.cancel()
         patternJob = null
         signalMode.value = SignalMode.NONE
-        if (active) controller.setEnabled(false)
+        if (active) viewModelScope.launch(torchDispatcher) { controller.setEnabled(false) }
     }
 
+    @Synchronized
     private fun startPattern(mode: SignalMode, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
         if (!controller.state.value.hasFlash) {
             stopPattern()
@@ -195,22 +209,25 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
         if (previous != null) {
             patternGeneration += 1
             previous.cancel()
-            controller.setEnabled(false)
         }
         val generation = ++patternGeneration
         signalMode.value = mode
-        patternJob = viewModelScope.launch {
-            previous?.join()
+        lumenApp.isSignalActive = true
+        patternJob = viewModelScope.launch(torchDispatcher) {
             try {
+                previous?.join()
                 if (!isActive || generation != patternGeneration) return@launch
                 block()
             } catch (exception: CancellationException) {
                 throw exception
             } finally {
                 controller.setEnabled(false)
-                if (generation == patternGeneration) {
-                    signalMode.value = SignalMode.NONE
-                    patternJob = null
+                synchronized(this@LumenViewModel) {
+                    if (generation == patternGeneration) {
+                        lumenApp.isSignalActive = false
+                        signalMode.value = SignalMode.NONE
+                        patternJob = null
+                    }
                 }
             }
         }
@@ -234,7 +251,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
         }
         repository.setRememberBrightness(value)
         brightnessOverride.value = null
-        controller.setBrightness(selected)
+        withContext(torchDispatcher) { controller.setBrightness(selected) }
     }
     fun setStartupAnimation(value: Boolean) =
         viewModelScope.launch { repository.setStartupAnimation(value) }
@@ -276,7 +293,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 preset.brightnessPercent
             }
-            controller.setBrightness(preset.brightnessPercent)
+            withContext(torchDispatcher) { controller.setBrightness(preset.brightnessPercent) }
         }
     }
 
@@ -311,7 +328,7 @@ class LumenViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopPattern()
-        controller.setEnabled(false)
+        lumenApp.turnTorchOff()
         if (lumenApp.stopActiveMode != null) lumenApp.stopActiveMode = null
         super.onCleared()
     }

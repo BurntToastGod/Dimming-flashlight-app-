@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">LUMEN</string>
+    <string name="tile_label">LUMEN flashlight</string>
+    <string name="notification_channel">Flashlight</string>
+    <string name="notification_title">LUMEN is on</string>
+    <string name="notification_off">Turn off</string>
+    <string name="notification_text">Tap to return to LUMEN</string>
+</resources>

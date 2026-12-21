@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.Lumen" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/lumen_amber</item>
+        <item name="android:statusBarColor">@color/lumen_black</item>
+        <item name="android:navigationBarColor">@color/lumen_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">@color/lumen_black</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowSplashScreenBackground">@color/lumen_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_lumen</item>
+        <item name="android:postSplashScreenTheme">@style/Theme.Lumen</item>
+    </style>
+</resources>

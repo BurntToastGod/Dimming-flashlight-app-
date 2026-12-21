@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -30,11 +29,8 @@ object TorchNotification {
             .setAction(ACTION_START_SERVICE)
         try {
             ContextCompat.startForegroundService(context, intent)
-        } catch (exception: ForegroundServiceStartNotAllowedException) {
-            Log.w(TAG, "Android did not allow the flashlight service to start", exception)
-            postRegularNotification(context)
         } catch (exception: IllegalStateException) {
-            Log.w(TAG, "Unable to keep the flashlight service running", exception)
+            Log.w(TAG, "Android did not allow the flashlight service to start", exception)
             postRegularNotification(context)
         } catch (exception: SecurityException) {
             Log.w(TAG, "Foreground notification permission is unavailable", exception)
@@ -45,6 +41,10 @@ object TorchNotification {
     fun stop(context: Context) {
         context.stopService(Intent(context, TorchForegroundService::class.java))
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    }
+
+    fun showFallback(context: Context) {
+        postRegularNotification(context)
     }
 
     fun build(context: Context): Notification {

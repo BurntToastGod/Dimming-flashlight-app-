@@ -13,6 +13,7 @@ data class TorchState(
     val isOn: Boolean = false,
     val supportsStrength: Boolean = false,
     val maxStrength: Int = 1,
+    val strengthInfoAvailable: Boolean = false,
     val strength: Int = 1,
     val error: TorchError? = null,
 ) {
@@ -43,17 +44,23 @@ fun torchTransition(previouslyOn: Boolean, currentlyOn: Boolean): TorchTransitio
     else -> TorchTransition.NONE
 }
 
+fun quickTileShouldEnableTorch(torchIsOn: Boolean, signalIsActive: Boolean): Boolean =
+    !torchIsOn && !signalIsActive
+
 data class StrengthCapability(
     val supported: Boolean,
     val maximumLevel: Int,
+    val informationAvailable: Boolean,
 )
 
 object StrengthLevels {
     fun detect(apiLevel: Int, maximumLevel: Int?): StrengthCapability {
         val max = maximumLevel ?: 1
+        val informationAvailable = apiLevel >= 33 && maximumLevel != null
         return StrengthCapability(
             supported = apiLevel >= 33 && max > 1,
             maximumLevel = max.coerceAtLeast(1),
+            informationAvailable = informationAvailable,
         )
     }
 
@@ -137,13 +144,13 @@ object StrobePattern {
     }
 }
 
-enum class ScreenLightColor(val label: String, val hex: Long) {
-    WHITE("Pure white", 0xFFFFFFFF),
-    WARM_WHITE("Warm white", 0xFFFFE5B4),
-    RED("Red", 0xFFFF3333),
-    BLUE("Blue", 0xFF448AFF),
-    GREEN("Green", 0xFF4CAF50),
-    AMBER("Amber", 0xFFFFB300),
+enum class ScreenLightColor(val label: String, val argb: Int) {
+    WHITE("Pure white", 0xFFFFFFFFL.toInt()),
+    WARM_WHITE("Warm white", 0xFFFFE5B4L.toInt()),
+    RED("Red", 0xFFFF3333L.toInt()),
+    BLUE("Blue", 0xFF448AFFL.toInt()),
+    GREEN("Green", 0xFF4CAF50L.toInt()),
+    AMBER("Amber", 0xFFFFB300L.toInt()),
 }
 
 enum class SignalMode(val label: String) {

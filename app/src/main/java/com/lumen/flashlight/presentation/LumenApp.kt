@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.horizontalScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -233,11 +232,7 @@ fun LumenApp(viewModel: LumenViewModel, activity: Activity, isFirstLaunch: Boole
                 onClose = viewModel::closeScreenLight,
             )
         } else {
-            LumenScaffold(
-                state = state,
-                viewModel = viewModel,
-                activity = activity,
-            )
+            LumenScaffold(state = state, viewModel = viewModel)
         }
     }
 }
@@ -310,7 +305,7 @@ private fun LumenSplash() {
 }
 
 @Composable
-private fun LumenScaffold(state: LumenUiState, viewModel: LumenViewModel, activity: Activity) {
+private fun LumenScaffold(state: LumenUiState, viewModel: LumenViewModel) {
     val context = LocalContext.current
     val view = LocalView.current
     val snackbarHost = remember { androidx.compose.material3.SnackbarHostState() }
@@ -319,9 +314,12 @@ private fun LumenScaffold(state: LumenUiState, viewModel: LumenViewModel, activi
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        val cameraGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (cameraGranted) {
+            viewModel.refreshHardware()
             pendingAction.value?.invoke()
         } else {
             coroutineScope.launch {
@@ -435,6 +433,9 @@ private fun LumenScaffold(state: LumenUiState, viewModel: LumenViewModel, activi
                     )
                     AppSection.SETTINGS -> SettingsPage(
                         state = state,
+                        onRequestCamera = {
+                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        },
                         onTheme = viewModel::setTheme,
                         onHaptics = viewModel::setHaptics,
                         onSounds = viewModel::setSounds,
@@ -1062,6 +1063,7 @@ private fun PresetCard(
 @Composable
 private fun SettingsPage(
     state: LumenUiState,
+    onRequestCamera: () -> Unit,
     onTheme: (ThemeChoice) -> Unit,
     onHaptics: (Boolean) -> Unit,
     onSounds: (Boolean) -> Unit,
@@ -1071,6 +1073,16 @@ private fun SettingsPage(
     onBatteryWarning: (Boolean) -> Unit,
 ) {
     var dialog by remember { mutableStateOf<String?>(null) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showDiagnostics) { showDiagnostics = false }
+    if (showDiagnostics) {
+        DiagnosticsPage(
+            state = state,
+            onBack = { showDiagnostics = false },
+            onRequestCamera = onRequestCamera,
+        )
+        return
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
     ) {
@@ -1142,8 +1154,8 @@ private fun SettingsPage(
                 }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text("DEFAULT BRIGHTNESS", color = muted(), fontSize = 9.sp, letterSpacing = 1.sp)
                         Text("$defaultBrightness%", color = Amber, fontSize = 11.sp)
@@ -1191,6 +1203,14 @@ private fun SettingsPage(
             SettingLink("Permissions", "Camera is used only for the LED flashlight", Icons.Filled.BatteryFull) {
                 dialog = "Permissions"
             }
+            SettingDivider()
+            SettingLink(
+                "Hardware diagnostics",
+                "Device details and Camera2 torch capabilities",
+                Icons.Filled.Settings,
+            ) {
+                showDiagnostics = true
+            }
         }
         Spacer(Modifier.height(20.dp))
     }
@@ -1209,6 +1229,141 @@ private fun SettingsPage(
         )
     }
 }
+
+@Composable
+private fun DiagnosticsPage(
+    state: LumenUiState,
+    onBack: () -> Unit,
+    onRequestCamera: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cameraPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA,
+    ) == PackageManager.PERMISSION_GRANTED
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    Icons.Filled.ArrowBack,
+                    contentDescription = "Back to settings",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            Column(Modifier.padding(start = 4.dp)) {
+                Text(
+                    "DEVICE DIAGNOSTICS",
+                    color = Amber,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text("Hardware status", fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SettingsGroup("DEVICE") {
+            DiagnosticRow("Manufacturer", Build.MANUFACTURER.orUnknown())
+            SettingDivider()
+            DiagnosticRow("Model", Build.MODEL.orUnknown())
+            SettingDivider()
+            DiagnosticRow(
+                "Android version",
+                "${Build.VERSION.RELEASE.orUnknown()} (API ${Build.VERSION.SDK_INT})",
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        SettingsGroup("CAMERA2 TORCH") {
+            DiagnosticRow("Camera permission", if (cameraPermission) "Granted" else "Not granted")
+            SettingDivider()
+            DiagnosticRow(
+                "Flash availability",
+                when {
+                    !cameraPermission -> if (state.torch.hasFlash) {
+                        "Device advertises a camera flash; permission needed to inspect"
+                    } else {
+                        "Not detected"
+                    }
+                    state.torch.hasFlash && state.torch.error == null -> "Available"
+                    state.torch.hasFlash -> "Advertised; currently unavailable"
+                    else -> "Not available on this device"
+                },
+            )
+            SettingDivider()
+            DiagnosticRow(
+                "Maximum torch strength",
+                when {
+                    !cameraPermission -> "Grant camera access to inspect"
+                    !state.torch.hasFlash -> "Not available"
+                    state.torch.strengthInfoAvailable -> state.torch.maxStrength.toString()
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> "Not reported by Android before API 33"
+                    else -> "Not reported by this device"
+                },
+            )
+            SettingDivider()
+            DiagnosticRow(
+                "Adjustable LED brightness",
+                when {
+                    !cameraPermission -> "Unknown — grant camera access"
+                    !state.torch.hasFlash -> "Unavailable"
+                    state.torch.supportsStrength -> "Available"
+                    state.torch.strengthInfoAvailable -> "Unavailable — fixed output"
+                    else -> "Not reported by this device"
+                },
+            )
+            SettingDivider()
+            DiagnosticRow(
+                "Current flashlight state",
+                if (state.torch.isOn) "ON" else "OFF",
+                highlight = state.torch.isOn,
+            )
+        }
+        if (!cameraPermission && state.torch.hasFlash) {
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onRequestCamera,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Amber),
+            ) {
+                Text("GRANT CAMERA ACCESS TO INSPECT", color = Color(0xFF211506), fontSize = 10.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        InfoBanner(
+            "HARDWARE-REPORTED",
+            "Strength is read from Camera2 characteristics. The Android version alone does not determine LED dimming support.",
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String, highlight: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = muted(), fontSize = 11.sp, modifier = Modifier.weight(0.9f))
+        Text(
+            value,
+            color = if (highlight) Amber else MaterialTheme.colorScheme.onSurface,
+            fontSize = 11.sp,
+            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.1f),
+        )
+    }
+}
+
+private fun String?.orUnknown(): String =
+    this?.takeIf { it.isNotBlank() } ?: "Unknown"
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
@@ -1281,7 +1436,7 @@ private fun ScreenLightPage(
     onBrightness: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
-    val background by animateColorAsState(Color(color.hex), tween(220), label = "screen-light-color")
+    val background by animateColorAsState(Color(color.argb), tween(220), label = "screen-light-color")
     val view = LocalView.current
     var selectedBrightness by rememberSaveable { mutableFloatStateOf(brightness) }
     LaunchedEffect(brightness) {
@@ -1335,7 +1490,7 @@ private fun ScreenLightPage(
                         Modifier
                             .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(option.hex))
+                                .background(Color(option.argb))
                                 .border(
                                     if (selected) 2.dp else 1.dp,
                                     if (selected) contrast(background) else contrast(background).copy(alpha = 0.4f),
